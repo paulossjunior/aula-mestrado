@@ -500,7 +500,7 @@
 
   "exercicio": {
     "situacao": "Na Aula 03 você construiu uma Todo list com o Spec Kit, conduzindo o agente no terminal: digitava cada comando, lia cada artefato e decidia quando avançar. Neste exercício o produto e o método são os mesmos — Spec Kit, da constituição à aplicação no ar —, mas quem conduz é um time de agentes no Multica, e você passa de operador a quem aprova. A pergunta que o exercício responde: o que muda no processo, no rastro e no resultado quando o mesmo SDD é executado por agentes coordenados?",
-    "prazo": "Entrega até 23h59 de 11 de novembro, véspera do encontro 14. Os registros entram na discussão daquele encontro, sobre método experimental para avaliar assistentes.",
+    "prazo": "Entrega até 23h59 de 11 de novembro. Não há encontro em 12/11 (SBQS 2026); os registros entram na abertura do encontro 15, ao lado da devolutiva dos protocolos experimentais.",
     "prereqs": [
       "O tutorial feito: workspace, runtime online, os agentes Engineer e Reviewer, o GitHub conectado.",
       "O repositório da sua Todo list da Aula 03 — dele você tira o texto da especificação e os números para comparar.",
