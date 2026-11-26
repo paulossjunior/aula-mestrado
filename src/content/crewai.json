@@ -1,0 +1,530 @@
+{
+  "titulo": "Roteiro da Aula 16: CrewAI na prática",
+  "apresentacao": "Este é o roteiro completo do encontro 16, para acompanhar em sala ou refazer depois. A aula tem uma tese: num sistema com agentes, o LLM deve narrar, não decidir. O Dinner Pairing Crew é a demonstração — três agentes especialistas montam um jantar, mas quem escolhe prato, vinho e restaurante são ferramentas determinísticas, cada uma ancorada numa biblioteca de recomendação; um quarto agente, o Anfitrião, só redige. Cada passo abaixo traz a explicação, o trecho real do código, o comando a executar e o que deve aparecer na tela.",
+  "repo": "https://github.com/paulossjunior/crewAI-example",
+  "docs": "https://paulossjunior.github.io/crewAI-example/",
+  "antes": [
+    "Docker Desktop aberto e ~10 GB livres em disco (a stack do Langfuse baixa alguns GB de imagens na primeira vez).",
+    "uv instalado (docs.astral.sh/uv) e o repositório clonado: git clone https://github.com/paulossjunior/crewAI-example.",
+    "Uma chave da OpenAI com crédito. Cada pedido no modo com IA custa centavos com gpt-4o-mini.",
+    "Em casa, antes da aula: uv sync, uv run pytest e o tutorial Primeiros passos (15 min, sem chave). Se puder, rode também docker compose pull para baixar as imagens com calma."
+  ],
+  "agentes": [
+    {
+      "nome": "Food Sommelier",
+      "chave": "food_sommelier",
+      "tarefa": "recommend_dish",
+      "ferramenta": "food_lightfm_recommender",
+      "biblioteca": "LightFM",
+      "tecnica": "Modelo híbrido (conteúdo + colaborativo, perda WARP)",
+      "sinal": "Curtidas de usuários em pratos + atributos dos pratos + termos de preferência declarados",
+      "recebe": "As preferências, as restrições e o usuário do pedido",
+      "entrega": "Três pratos com ingredientes, preço e justificativa; o primeiro é o escolhido"
+    },
+    {
+      "nome": "Wine Sommelier",
+      "chave": "wine_sommelier",
+      "tarefa": "pair_wine",
+      "ferramenta": "wine_implicit_recommender",
+      "biblioteca": "implicit",
+      "tecnica": "ALS sobre feedback implícito (o prato faz o papel de usuário)",
+      "sinal": "Quantas vezes cada vinho foi pedido com cada prato",
+      "recebe": "O relatório do Food Sommelier (context) e a faixa de preço",
+      "entrega": "O vinho e alternativas, com uva, preço e por que combinam"
+    },
+    {
+      "nome": "Dinner Concierge",
+      "chave": "concierge",
+      "tarefa": "recommend_restaurant",
+      "ferramenta": "restaurant_surprise_recommender",
+      "biblioteca": "Surprise",
+      "tecnica": "KNN user-based com correção pela média (Pearson)",
+      "sinal": "Notas explícitas de 1 a 5 dadas por usuários a restaurantes",
+      "recebe": "O relatório do prato (context), a cidade e o usuário",
+      "entrega": "Restaurantes da culinária do prato, com nota prevista e usuários parecidos"
+    },
+    {
+      "nome": "Anfitrião do Jantar",
+      "chave": "host",
+      "tarefa": "write_summary",
+      "ferramenta": null,
+      "biblioteca": null,
+      "tecnica": "Sem ferramenta: só redige",
+      "sinal": "Os três relatórios anteriores",
+      "recebe": "O context das três tarefas",
+      "entrega": "O resumo caloroso com preços e total, e as três seções detalhadas"
+    }
+  ],
+  "conceitos": [
+    {
+      "termo": "Agent",
+      "def": "Um papel executado por um LLM: quem ele é (role), o que busca (goal), de onde vem (backstory) e quais ferramentas pode usar (tools).",
+      "projeto": "Quatro agentes em config/agents.yaml; três têm exatamente uma ferramenta, o Anfitrião nenhuma."
+    },
+    {
+      "termo": "Task",
+      "def": "Uma unidade de trabalho atribuída a um agente: a instrução (description) e o resultado esperado (expected_output).",
+      "projeto": "Quatro tarefas em config/tasks.yaml, uma por agente."
+    },
+    {
+      "termo": "expected_output",
+      "def": "O critério de aceite da tarefa, lido pelo agente como parte do prompt. Quanto mais concreto, mais previsível a saída.",
+      "projeto": "Pede nome exato, ingredientes e preço — foi assim que os preços passaram a aparecer no plano."
+    },
+    {
+      "termo": "context",
+      "def": "A lista de tarefas cuja saída entra no prompt de outra tarefa. É o canal por onde os agentes conversam.",
+      "projeto": "pair_wine recebe recommend_dish; write_summary recebe as três tarefas anteriores."
+    },
+    {
+      "termo": "Crew",
+      "def": "O conjunto de agentes e tarefas e a forma de executá-los (process).",
+      "projeto": "DinnerCrew em crew.py, com Process.sequential."
+    },
+    {
+      "termo": "Processo sequencial",
+      "def": "As tarefas rodam na ordem em que foram declaradas; cada uma pode ler as anteriores via context.",
+      "projeto": "Prato → vinho → restaurante → resumo: a ordem dos métodos @task."
+    },
+    {
+      "termo": "Processo hierárquico",
+      "def": "Um agente gerente decide a ordem e a delegação. Custa chamadas a mais e introduz variação.",
+      "projeto": "Não usado: a dependência entre as etapas é fixa, então o gerente não compensaria."
+    },
+    {
+      "termo": "Tool",
+      "def": "Uma função que o agente pode chamar. O LLM lê name e description para decidir quando chamá-la e args_schema para saber o que passar.",
+      "projeto": "Três BaseTool em tools/recommender_tools.py, cada uma um adaptador fino sobre um recomendador."
+    },
+    {
+      "termo": "args_schema",
+      "def": "O schema pydantic dos argumentos da ferramenta. As descrições dos campos também vão para o LLM.",
+      "projeto": "FoodArgs, WineArgs e RestaurantArgs."
+    },
+    {
+      "termo": "@CrewBase",
+      "def": "Decorador que monta a crew a partir de arquivos YAML e de métodos marcados com @agent, @task e @crew.",
+      "projeto": "A classe DinnerCrew."
+    },
+    {
+      "termo": "Placeholder",
+      "def": "Um {nome} no YAML, preenchido pelos inputs de kickoff(inputs=...).",
+      "projeto": "{preferences}, {preferences_list}, {user_id_json}, {dish_instruction}… montados por build_crew_inputs."
+    },
+    {
+      "termo": "Ancoragem",
+      "def": "Fazer o agente basear a resposta em dados de uma ferramenta em vez da memória do modelo. Reduz itens inventados.",
+      "projeto": "Ferramentas devolvem JSON com nomes exatos e os backstories proíbem citar itens fora do resultado."
+    },
+    {
+      "termo": "Recomendador determinístico",
+      "def": "Código que, para a mesma entrada e os mesmos dados, devolve sempre a mesma resposta.",
+      "projeto": "Os três modelos treinam com semente fixa e uma thread; empates são desfeitos pelo nome."
+    },
+    {
+      "termo": "Modelo híbrido",
+      "def": "Recomendador que combina o comportamento de outros usuários (colaborativo) com atributos dos itens e do usuário (conteúdo).",
+      "projeto": "LightFM no Food Sommelier."
+    },
+    {
+      "termo": "Cold start",
+      "def": "O problema de recomendar para um usuário (ou item) sem histórico.",
+      "projeto": "O LightFM monta um usuário novo a partir dos termos de --prefs; o Surprise cai para popularidade."
+    },
+    {
+      "termo": "Feedback implícito",
+      "def": "Sinal de comportamento (pedidos, cliques) em vez de opinião declarada. A ausência não significa rejeição.",
+      "projeto": "Pedidos prato × vinho, modelados por ALS no Wine Sommelier."
+    },
+    {
+      "termo": "Filtragem colaborativa",
+      "def": "Recomendar a partir do que pessoas com gosto parecido avaliaram, sem olhar o conteúdo do item.",
+      "projeto": "Surprise KNNWithMeans no Concierge."
+    },
+    {
+      "termo": "Trace",
+      "def": "O registro de uma execução completa, em árvore.",
+      "projeto": "Um trace dinner-plan por pedido no modo com IA."
+    },
+    {
+      "termo": "Span",
+      "def": "Um passo dentro do trace, com início, fim, entrada e saída.",
+      "projeto": "A crew, cada agente e cada chamada de ferramenta."
+    },
+    {
+      "termo": "Geração",
+      "def": "Um span de chamada ao modelo, com prompt, resposta, tokens e custo.",
+      "projeto": "Os nós ChatCompletion do trace."
+    },
+    {
+      "termo": "OpenInference",
+      "def": "Bibliotecas que instrumentam frameworks de IA e emitem spans no padrão OpenTelemetry.",
+      "projeto": "Instrumentadores de CrewAI e OpenAI, ligados em observability.py."
+    }
+  ],
+  "blocos": [
+    {
+      "hora": "19h20–19h50",
+      "titulo": "Exposição: da crew do encontro 13 a um sistema",
+      "objetivo": "Ler o projeto de cima para baixo e fixar a tese: decidir e redigir são separados.",
+      "passos": [
+        {
+          "titulo": "O problema e a tese",
+          "explicacao": [
+            "No encontro 13, cada agente recebia um papel e o modelo fazia todo o trabalho: entendia o pedido, decidia e escrevia. Funciona, mas tem três custos: a mesma entrada produz saídas diferentes, o agente pode citar coisas que não existem, e quando algo dá errado não se sabe onde.",
+            "O Dinner Pairing Crew separa as duas funções. Quem decide são três recomendadores clássicos, determinísticos e testáveis sem LLM. Os agentes chamam esses recomendadores como ferramentas e só escrevem sobre o resultado. A hipótese a verificar hoje: os itens do plano são os mesmos com e sem IA; o que o LLM acrescenta é a redação."
+          ],
+          "pergunta": "Na pesquisa de vocês, que decisões hoje ficam a cargo do modelo e poderiam ser tiradas dele?",
+          "conceitos": [
+            "Agent",
+            "Recomendador determinístico",
+            "Ancoragem"
+          ]
+        },
+        {
+          "titulo": "As três camadas",
+          "explicacao": [
+            "O código tem três camadas, e cada uma só conhece a de baixo. Recomendadores (recommenders/) são classes Python comuns: treinam um modelo e respondem a recommend(). Não importam CrewAI. Tools (tools/) são adaptadores finos: um schema de argumentos, uma descrição para o LLM e um _run que chama o recomendador e devolve JSON. Agentes e tarefas ficam em YAML, porque na prática são prompts.",
+            "A regra que mantém as camadas honestas: nenhuma lógica de recomendação mora na tool. Se morasse, escaparia dos testes e só seria exercitada pelo LLM."
+          ],
+          "codigo": {
+            "arquivo": "(estrutura de src/dinner_crew)",
+            "href": null,
+            "linguagem": "texto",
+            "trecho": "src/dinner_crew/\n├── recommenders/              # decidem — sem CrewAI, sem LLM\n│   ├── food_lightfm.py        #   FoodRecommender       (LightFM)\n│   ├── wine_implicit.py       #   WineRecommender       (implicit)\n│   └── restaurant_surprise.py #   RestaurantRecommender (Surprise)\n├── tools/recommender_tools.py # adaptam — schema + descrição + JSON\n├── config/agents.yaml         # papéis (prompts)\n├── config/tasks.yaml          # instruções e critérios de aceite\n├── crew.py                    # monta a crew (@CrewBase)\n├── pipeline.py                # o mesmo fluxo sem LLM (modo offline)\n├── observability.py           # tracing no Langfuse\n├── app.py                     # interface Streamlit\n└── main.py                    # CLI"
+          },
+          "conceitos": [
+            "Tool",
+            "Recomendador determinístico"
+          ]
+        },
+        {
+          "titulo": "Um agente em YAML: o Food Sommelier",
+          "explicacao": [
+            "role, goal e backstory viram o prompt de sistema do agente. Os {placeholders} são preenchidos no kickoff com os dados do pedido. Repare na última frase do backstory: é a ancoragem escrita como regra — o agente não pode sugerir pratos fora do resultado da ferramenta.",
+            "O Anfitrião, no mesmo arquivo, segue o padrão, mas a proibição é mais ampla: não pode acrescentar pratos, vinhos, restaurantes, ingredientes nem preços. Como ele não tem ferramenta, só pode reorganizar o que recebeu."
+          ],
+          "codigo": {
+            "arquivo": "src/dinner_crew/config/agents.yaml",
+            "href": "https://github.com/paulossjunior/crewAI-example/blob/main/src/dinner_crew/config/agents.yaml",
+            "linguagem": "yaml",
+            "trecho": "food_sommelier:\n  role: Food Sommelier\n  goal: >\n    Escolher o prato principal ideal para o jantar usando a ferramenta LightFM (modelo híbrido),\n    a partir das preferências \"{preferences}\", restrições \"{restrictions}\" e usuário \"{user_id}\".\n  backstory: >\n    Chef curador que confia num modelo híbrido: ele combina o que pessoas parecidas curtiram com\n    os atributos de cada prato. Você NUNCA sugere pratos que não estejam no resultado da ferramenta."
+          },
+          "pergunta": "Que frase do backstory vocês mudariam para testar se a ancoragem funciona?",
+          "conceitos": [
+            "Agent",
+            "Placeholder",
+            "Ancoragem"
+          ]
+        },
+        {
+          "titulo": "Uma tarefa em YAML: recommend_dish",
+          "explicacao": [
+            "description é a instrução; expected_output é o critério de aceite. Dois detalhes de desenho: os argumentos da ferramenta vão como JSON pronto ({preferences_list}, {user_id_json}), para o modelo copiar em vez de interpretar; e {dish_instruction} diz se o agente escolhe o primeiro prato da lista ou o que o usuário fixou.",
+            "As tarefas seguintes encadeiam pelo context. A última, write_summary, recebe as três anteriores e é a única saída que o usuário vê."
+          ],
+          "codigo": {
+            "arquivo": "src/dinner_crew/config/tasks.yaml",
+            "href": "https://github.com/paulossjunior/crewAI-example/blob/main/src/dinner_crew/config/tasks.yaml",
+            "linguagem": "yaml",
+            "trecho": "recommend_dish:\n  description: >\n    Use a ferramenta food_lightfm_recommender com preferences={preferences_list},\n    restrictions={restrictions_list} e user_id={user_id_json}. {dish_instruction}\n    Informe os 3 pratos retornados e, para cada um, os ingredientes (attributes.ingredients) e o\n    preço (attributes.price_brl, em R$). Indique o prato escolhido, sua culinária e a\n    justificativa da ferramenta. Repasse qualquer \"warning\".\n  expected_output: >\n    Prato escolhido (nome exato, culinária, ingredientes, preço em R$), os 3 candidatos com\n    ingredientes e preço, e a justificativa mencionando \"LightFM (modelo híbrido)\".\n  agent: food_sommelier\n\nwrite_summary:            # (trecho)\n  agent: host\n  context:\n    - recommend_dish\n    - pair_wine\n    - recommend_restaurant"
+          },
+          "conceitos": [
+            "Task",
+            "expected_output",
+            "context",
+            "Placeholder"
+          ]
+        },
+        {
+          "titulo": "A crew em Python: @CrewBase",
+          "explicacao": [
+            "@CrewBase carrega os dois YAML. Cada método @agent devolve um Agent configurado e com sua ferramenta; cada @task devolve uma Task. A ordem dos métodos @task é a ordem de execução no processo sequencial.",
+            "Três detalhes: o host é criado sem tools; build_llm usa temperature=0 para reduzir a variação do texto (os itens já são determinísticos); e timeout=90 faz uma chamada de rede presa virar erro em vez de travar a aplicação."
+          ],
+          "codigo": {
+            "arquivo": "src/dinner_crew/crew.py",
+            "href": "https://github.com/paulossjunior/crewAI-example/blob/main/src/dinner_crew/crew.py",
+            "linguagem": "python",
+            "trecho": "def build_llm() -> LLM:\n    return LLM(model=os.getenv(\"OPENAI_MODEL\", \"gpt-4o-mini\"), temperature=0, timeout=90)\n\n\n@CrewBase\nclass DinnerCrew:\n    agents_config = \"config/agents.yaml\"\n    tasks_config = \"config/tasks.yaml\"\n\n    @agent\n    def food_sommelier(self) -> Agent:\n        return Agent(config=self.agents_config[\"food_sommelier\"], tools=[FoodLightFMTool()], llm=build_llm())\n\n    # wine_sommelier e concierge seguem o mesmo padrão, cada um com sua ferramenta\n\n    @agent\n    def host(self) -> Agent:\n        return Agent(config=self.agents_config[\"host\"], llm=build_llm())   # sem tools\n\n    @task\n    def recommend_dish(self) -> Task:\n        return Task(config=self.tasks_config[\"recommend_dish\"])\n\n    # pair_wine, recommend_restaurant, write_summary — nesta ordem\n\n    @crew\n    def crew(self) -> Crew:\n        return Crew(agents=self.agents, tasks=self.tasks, process=Process.sequential, verbose=False)"
+          },
+          "pergunta": "Por que o processo hierárquico, com um gerente, não compensaria aqui?",
+          "conceitos": [
+            "@CrewBase",
+            "Crew",
+            "Processo sequencial",
+            "Processo hierárquico"
+          ]
+        },
+        {
+          "titulo": "A ferramenta como contrato",
+          "explicacao": [
+            "Para o LLM, uma ferramenta é só name, description e args_schema: é com isso que ele decide quando chamá-la e o que passar. O _run não tem lógica — chama o recomendador já treinado e devolve JSON com nomes exatos, scores, justificativa e um campo warning para fallbacks.",
+            "O modelo é treinado uma vez por processo (factory com cache), não a cada chamada da ferramenta."
+          ],
+          "codigo": {
+            "arquivo": "src/dinner_crew/tools/recommender_tools.py",
+            "href": "https://github.com/paulossjunior/crewAI-example/blob/main/src/dinner_crew/tools/recommender_tools.py",
+            "linguagem": "python",
+            "trecho": "class FoodLightFMTool(BaseTool):\n    name: str = \"food_lightfm_recommender\"\n    # The LLM reads `description` to decide when to call this tool.\n    description: str = (\n        \"Recomenda até 3 pratos com LightFM, um modelo HÍBRIDO (conteúdo + colaborativo): aprende com \"\n        \"curtidas de outros usuários e com atributos dos pratos e termos de preferência. Retorna JSON.\"\n    )\n    args_schema: type[BaseModel] = FoodArgs\n\n    # assinatura resumida; no arquivo, os argumentos têm anotações de tipo\n    def _run(self, preferences=None, restrictions=None, user_id=None) -> str:\n        return food_recommender().recommend(preferences or [], restrictions or [], user_id).to_json()"
+          },
+          "conceitos": [
+            "Tool",
+            "args_schema"
+          ]
+        },
+        {
+          "titulo": "Os três recomendadores: um tipo de sinal para cada um",
+          "explicacao": [
+            "Cada biblioteca está no agente cujo dado ela modela melhor. LightFM aprende um vetor por feature: o prato é a soma dos vetores dos seus atributos, o usuário é a soma dos vetores das suas preferências — por isso um usuário novo pode ser montado a partir do texto. implicit fatora a matriz prato × vinho de pedidos; contagens viram confiança, e células vazias não contam como rejeição. Surprise prevê a nota que um usuário daria a partir de usuários com notas parecidas, corrigindo pela média de cada um.",
+            "Uma nota 2 é uma opinião negativa; um vinho nunca pedido com um prato talvez só seja desconhecido. Tratar os dois da mesma forma é o erro clássico que essa divisão evita."
+          ],
+          "codigo": {
+            "arquivo": "src/dinner_crew/recommenders/*.py",
+            "href": "https://github.com/paulossjunior/crewAI-example/blob/main/src/dinner_crew/recommenders/*.py",
+            "linguagem": "python",
+            "trecho": "# food_lightfm.py — híbrido: features de usuário e de item, perda de ranking WARP\nself.model = LightFM(no_components=16, loss=\"warp\", learning_rate=0.05, random_state=seed)\nscores = self.model.predict(..., user_features=row, item_features=self.item_features, num_threads=1)\n\n# wine_implicit.py — ALS: o prato faz o papel de \"usuário\"; vinhos já pedidos também entram\nids, scores = self.model.recommend(\n    d, self.orders[d], N=len(candidates), filter_already_liked_items=False, items=np.array(candidates)\n)\n\n# restaurant_surprise.py — KNN user-based, Pearson, mínimo de 3 itens em comum\nself.algo = KNNWithMeans(\n    k=neighbors, sim_options={\"name\": \"pearson\", \"user_based\": True, \"min_support\": MIN_SUPPORT}, verbose=False\n)\nest = self.algo.predict(user_id, r[\"name\"]).est"
+          },
+          "pergunta": "Que tipo de sinal existe nos dados da sua pesquisa: explícito, implícito ou atributos?",
+          "conceitos": [
+            "Modelo híbrido",
+            "Feedback implícito",
+            "Filtragem colaborativa",
+            "Cold start"
+          ]
+        },
+        {
+          "titulo": "Anatomia de um pedido",
+          "explicacao": [
+            "O pedido quero massa com tomate, sou u1, na base toy, atravessa as etapas assim. O parser por regras extrai preferences=[massa, tomate] e user_id=u1. O LightFM devolve Spaghetti al pomodoro (0,13), Fettuccine ao funghi (−0,15) e Lasanha à bolonhesa (−0,55) — só a ordem importa. O ALS, para o Spaghetti, devolve Chianti Classico (0,99, pedido 9×), Rosé da Provence (0,91) e Malbec de Mendoza (0,46, nunca pedido com esse prato, mas comum com pratos parecidos). O KNN acha u2 (Pearson 0,94) e u3 (0,79) e prevê Osteria del Porto em 4,48.",
+            "O Malbec é o ponto didático: o ALS recomenda algo que uma simples contagem não recomendaria, porque aprendeu que pratos com padrão de pedidos parecido o levam."
+          ],
+          "conceitos": [
+            "Modelo híbrido",
+            "Feedback implícito",
+            "Filtragem colaborativa"
+          ]
+        }
+      ]
+    },
+    {
+      "hora": "19h50–20h40",
+      "titulo": "Laboratório 1: seu primeiro jantar com IA",
+      "objetivo": "Subir a aplicação completa e verificar, na tela, que os itens não mudam entre os modos.",
+      "passos": [
+        {
+          "titulo": "Gere as chaves e suba a stack",
+          "explicacao": [
+            "O script cria os segredos do Langfuse local e um projeto já configurado (organização, chaves de API e usuário admin) e copia as chaves para o .env da aplicação. O compose sobe a aplicação e os seis serviços do Langfuse, todos presos a 127.0.0.1. A aplicação espera o Langfuse ficar saudável antes de subir."
+          ],
+          "comando": "cp .env.example .env            # preencha OPENAI_API_KEY\nuv run python scripts/setup_langfuse_env.py\ndocker compose up -d --build\ndocker compose ps",
+          "verifica": "app e langfuse-web com (healthy). A aplicação abre em http://localhost:8501; o Langfuse, em http://localhost:3000.",
+          "conceitos": []
+        },
+        {
+          "titulo": "Peça um jantar sem IA",
+          "explicacao": [
+            "Com Modo em Sem IA (offline), escreva no chat: quero massa com tomate, sou u1. Nenhum modelo de linguagem é chamado: o RequestParser entende o pedido por palavras-chave, os três recomendadores decidem e um template escreve o resumo.",
+            "O parser é por regras de propósito: funciona offline, é testável (carne nunca vira caro) e só extrai termos que os recomendadores conhecem. A primeira linha da resposta mostra o que foi entendido, e o painel lateral passa a refletir o pedido."
+          ],
+          "verifica": "Entendi: preferências: massa, tomate; usuário: u1. O resumo sugere Spaghetti al pomodoro (R$ 42), Chianti Classico (R$ 139) e Osteria del Porto, e soma prato + vinho: R$ 181.",
+          "conceitos": [
+            "Recomendador determinístico"
+          ]
+        },
+        {
+          "titulo": "Agora com IA — e sem mexer em nada",
+          "explicacao": [
+            "Mude Modo para Com IA e envie o mesmo pedido. Um painel mostra cada agente terminando. Ele é alimentado pelo task_callback do CrewAI, chamado ao fim de cada tarefa.",
+            "Não interaja durante os ~40 segundos: o Streamlit reexecuta o script a cada clique ou mensagem, e isso interrompe a crew, que recomeça do zero. Na primeira versão da aplicação, com só um spinner, isso parecia um travamento."
+          ],
+          "codigo": {
+            "arquivo": "src/dinner_crew/app.py",
+            "href": "https://github.com/paulossjunior/crewAI-example/blob/main/src/dinner_crew/app.py",
+            "linguagem": "python",
+            "trecho": "def on_task_done(output) -> None:\n    done.append(output)\n    status.write(f\"✅ {output.agent} concluiu\")\n    if len(done) < len(CREW_STEPS):\n        status.write(CREW_STEPS[len(done)] + \"…\")\n\ncrew.task_callback = on_task_done\noutput = kickoff_traced(crew, inputs, user_id=req.user_id, session_id=s[\"session_id\"],\n                        tags=[\"streamlit\", dataset])"
+          },
+          "verifica": "O painel termina em Plano pronto! Os itens são os mesmos do passo anterior; o texto do resumo é outro, escrito pelo Anfitrião.",
+          "pergunta": "Os itens bateram? Se não, o que isso diria sobre a ancoragem?",
+          "conceitos": [
+            "Agent",
+            "context"
+          ]
+        },
+        {
+          "titulo": "Refine em linguagem natural",
+          "explicacao": [
+            "Envie: e um vinho mais caro? Cada mensagem é lida por cima do pedido anterior — só o que ela menciona muda. Palavras como vinho, prato e jantar nunca viram preferência, porque falam sobre o pedido, não sobre gosto.",
+            "O resultado ensina mais que um sucesso: o recomendador encontra um vinho caro, mas avisa que o histórico não sustenta bem a combinação. É um sistema dizendo o grau de confiança em vez de fingir."
+          ],
+          "codigo": {
+            "arquivo": "src/dinner_crew/recommenders/wine_implicit.py",
+            "href": "https://github.com/paulossjunior/crewAI-example/blob/main/src/dinner_crew/recommenders/wine_implicit.py",
+            "linguagem": "python",
+            "trecho": "ranked = [(j, sc) for j, sc in ranked if sc > 0 and sc >= MIN_RELATIVE_SCORE * best][:k] or ranked[:1]\nif best < WEAK_SIGNAL:\n    weak = f\"Sinal fraco (score {best:.2f}): nenhum vinho desta faixa costuma ser pedido com pratos parecidos.\""
+          },
+          "verifica": "Entendi: preço: alta. O vinho passa a ser o Champagne brut, com o aviso de sinal fraco.",
+          "conceitos": [
+            "Feedback implícito"
+          ]
+        },
+        {
+          "titulo": "Registre a comparação",
+          "explicacao": [
+            "Repita para mais dois pedidos (por exemplo: algo vegetariano com cogumelos; carne grelhada, estou no Rio). Para cada um, nos dois modos, anote os itens, o tempo e o texto. Esses registros são a primeira parte da atividade e podem entrar no Lab 4."
+          ],
+          "verifica": "Uma tabela com três pedidos × dois modos: itens, tempo e observações.",
+          "conceitos": []
+        }
+      ]
+    },
+    {
+      "hora": "20h50–21h30",
+      "titulo": "Laboratório 2: ler o trace e localizar um erro",
+      "objetivo": "Usar o Langfuse para responder onde nasceu um erro: na ferramenta, no agente, no contexto ou no modelo.",
+      "passos": [
+        {
+          "titulo": "Abra o trace",
+          "explicacao": [
+            "Entre em http://localhost:3000 com o login impresso pelo script (também está em infra/langfuse/.env). Projeto dinner-crew → Tracing. Cada pedido feito com IA é um trace dinner-plan; os pedidos sem IA não aparecem, porque não chamam o modelo."
+          ],
+          "verifica": "Um trace dinner-plan por pedido com IA, com o usuário u1 e a sessão do chat.",
+          "conceitos": [
+            "Trace"
+          ]
+        },
+        {
+          "titulo": "Leia a árvore",
+          "explicacao": [
+            "Cada especialista segue o mesmo padrão: uma geração em que o modelo decide chamar a ferramenta, a chamada da ferramenta, e outra geração em que ele escreve o relatório. O Anfitrião só tem a última. Os nós InputTokenCountResponse (omitidos abaixo) são contagens de tokens que o CrewAI pede antes de chamar o modelo."
+          ],
+          "codigo": {
+            "arquivo": "(árvore do trace no Langfuse)",
+            "href": null,
+            "linguagem": "texto",
+            "trecho": "dinner-plan                                    [CHAIN]\n└── DinnerCrew.kickoff                         [CHAIN]\n    ├── Food Sommelier.recommend_dish          [AGENT]\n    │   ├── ChatCompletion                     [GENERATION]  decide chamar a ferramenta\n    │   ├── food_lightfm_recommender.run       [TOOL]        o LightFM responde\n    │   └── ChatCompletion                     [GENERATION]  escreve o relatório\n    ├── Wine Sommelier.pair_wine               [AGENT]  … mesmo padrão\n    ├── Dinner Concierge.recommend_restaurant  [AGENT]  … mesmo padrão\n    └── Anfitrião do Jantar.write_summary      [AGENT]\n        └── ChatCompletion                     [GENERATION]  sem ferramenta: só escreve"
+          },
+          "conceitos": [
+            "Span",
+            "Geração"
+          ]
+        },
+        {
+          "titulo": "Entenda de onde vem o trace",
+          "explicacao": [
+            "O código da aplicação quase não sabe que o Langfuse existe. Dois instrumentadores OpenInference — um para o CrewAI, outro para a SDK da OpenAI — produzem os spans. O único código explícito cria o span raiz com o pedido e o plano, e propaga usuário, sessão e tags para toda a árvore. Sem chaves, ou com o Langfuse fora do ar, a função só roda a crew."
+          ],
+          "codigo": {
+            "arquivo": "src/dinner_crew/observability.py",
+            "href": "https://github.com/paulossjunior/crewAI-example/blob/main/src/dinner_crew/observability.py",
+            "linguagem": "python",
+            "trecho": "client = setup_tracing()          # None sem chaves ou com o Langfuse fora do ar\nif client is None:\n    return crew.kickoff(inputs=inputs)\n\nwith client.start_as_current_observation(as_type=\"chain\", name=\"dinner-plan\", input=inputs) as span:\n    with propagate_attributes(user_id=user_id, session_id=session_id, tags=tags or [],\n                              trace_name=\"dinner-plan\"):\n        output = crew.kickoff(inputs=inputs)\n    span.update(output=output.raw)\nclient.flush()"
+          },
+          "conceitos": [
+            "OpenInference",
+            "Trace"
+          ]
+        },
+        {
+          "titulo": "Inspecione uma ferramenta e uma geração",
+          "explicacao": [
+            "Clique em food_lightfm_recommender.run: em Input, os argumentos que o agente passou; em Output, o JSON com os pratos. Depois clique na última ChatCompletion do Food Sommelier: o prompt completo (backstory, tarefa, resultado da ferramenta) e o relatório escrito, com tokens e custo.",
+            "Compare o JSON da ferramenta com o relatório. Qualquer diferença — um preço trocado, um prato a mais — é um erro do agente, não do recomendador."
+          ],
+          "verifica": "O custo de um pedido completo fica em torno de US$ 0,002 com gpt-4o-mini; o relatório do agente bate com o JSON da ferramenta.",
+          "conceitos": [
+            "Geração",
+            "Ancoragem"
+          ]
+        },
+        {
+          "titulo": "Quebre de propósito: a instrução do Anfitrião",
+          "explicacao": [
+            "Em config/tasks.yaml, na tarefa write_summary, troque o trecho que fixa uma linha de recomendador por seção pela versão genérica abaixo. Reconstrua só a aplicação e faça o mesmo pedido com IA.",
+            "Este erro aconteceu de verdade durante o desenvolvimento: com a instrução genérica, o Anfitrião listou as três técnicas em todas as seções e esqueceu a do restaurante. Pelo trace, as três ferramentas devolveram o certo e os três especialistas relataram certo; o desvio aparece só na geração do Anfitrião. O erro é do prompt, não dos dados. Desfaça com git checkout."
+          ],
+          "codigo": {
+            "arquivo": "src/dinner_crew/config/tasks.yaml",
+            "href": "https://github.com/paulossjunior/crewAI-example/blob/main/src/dinner_crew/config/tasks.yaml",
+            "linguagem": "yaml",
+            "trecho": "# troque isto (a versão atual):\n    UMA linha de recomendador, exatamente assim:\n    na seção Prato: \"**Recomendador:** LightFM — modelo híbrido (curtidas + atributos dos pratos + preferências)\";\n    na seção Vinho: \"**Recomendador:** implicit — ALS sobre histórico de pedidos por prato\";\n    na seção Restaurante: \"**Recomendador:** Surprise — KNN user-based com notas explícitas\".\n\n# por isto (a versão que gerou o erro):\n    uma linha \"**Recomendador:** ...\" com a técnica exata: LightFM — modelo híbrido; implicit — ALS\n    sobre histórico de pedidos por prato; Surprise — KNN user-based com notas explícitas."
+          },
+          "comando": "docker compose up -d --build app\n# … faça o pedido com IA, leia o trace …\ngit checkout src/dinner_crew/config/tasks.yaml && docker compose up -d --build app",
+          "verifica": "No plano, as linhas Recomendador saem repetidas ou faltando. No trace, o output das ferramentas e dos especialistas está correto; o desvio está só na geração de write_summary.",
+          "pergunta": "Que outra métrica, além de olhar o texto, detectaria esse erro automaticamente?",
+          "conceitos": [
+            "expected_output",
+            "Geração",
+            "context"
+          ]
+        },
+        {
+          "titulo": "Quebre de novo: um argumento de ferramenta",
+          "explicacao": [
+            "Na tarefa pair_wine, troque price=\"{price}\" por price=\"baixa\". Agora o erro está antes da ferramenta: o agente obedece à instrução e passa o argumento errado. No trace, o Input de wine_implicit_recommender.run mostra price: baixa mesmo quando o pedido era de vinho caro. Registre como cada falha apareceu no trace e desfaça."
+          ],
+          "verifica": "O Input da chamada de ferramenta mostra o argumento errado; o recomendador respondeu corretamente para o que recebeu.",
+          "conceitos": [
+            "Tool",
+            "Span"
+          ]
+        }
+      ]
+    },
+    {
+      "hora": "21h30–21h50",
+      "titulo": "Debate",
+      "objetivo": "Levar o que foi observado para a pesquisa de cada um.",
+      "passos": [
+        {
+          "titulo": "Narrador ou decisor",
+          "explicacao": [
+            "Tirar a decisão do LLM rendeu reprodutibilidade (mesmos itens a cada execução), testes sem rede e erros localizáveis. O custo é a rigidez: o sistema só recomenda o que os dados permitem, e o parser por regras ignora termos fora do vocabulário. Em que tipo de problema esse custo é aceitável?"
+          ],
+          "pergunta": "Onde, na sua pesquisa, a variabilidade do modelo é um defeito e onde é uma virtude?",
+          "conceitos": [
+            "Recomendador determinístico"
+          ]
+        },
+        {
+          "titulo": "O que o trace torna medível",
+          "explicacao": [
+            "Com o trace, viram dados: número de chamadas ao modelo por pedido, tokens e custo por agente, tempo por etapa, e a divergência entre o JSON da ferramenta e o texto do agente. São variáveis possíveis para um estudo empírico sobre agentes."
+          ],
+          "pergunta": "Qual dessas medidas serviria como variável dependente no seu Lab 4?",
+          "conceitos": [
+            "Trace",
+            "Geração"
+          ]
+        },
+        {
+          "titulo": "Ameaças à validade",
+          "explicacao": [
+            "Os dados são sintéticos. A base grande foi gerada a partir de perfis de gosto e das próprias regras de harmonização — os modelos funcionam porque os dados foram desenhados com estrutura para eles. Gerar os dados revelou viés de popularidade (três vinhos dominavam tudo, corrigido no gerador, não no modelo) e esparsidade (cerca de um quarto das recomendações de restaurante cai na popularidade). Que conclusões esse sistema permite tirar, e quais não?"
+          ],
+          "pergunta": "Como vocês declarariam essas ameaças num artigo?",
+          "conceitos": [
+            "Filtragem colaborativa",
+            "Feedback implícito"
+          ]
+        }
+      ]
+    },
+    {
+      "hora": "21h50–22h00",
+      "titulo": "Fechamento",
+      "objetivo": "Combinar entregas e desligar o ambiente.",
+      "passos": [
+        {
+          "titulo": "Entregas e próximos passos",
+          "explicacao": [
+            "Rascunho do artigo e Lab 4 seguem com os prazos já combinados; os registros de hoje podem entrar no Lab 4 como fonte de dados. A apresentação final é em 3 de dezembro. Quem quiser levar a crew para a própria pesquisa pode trocar os recomendadores por ferramentas do seu domínio e manter o restante do projeto."
+          ],
+          "comando": "docker compose down        # para tudo e mantém os traces\n# docker compose down -v   # apaga também os dados do Langfuse (irreversível)",
+          "conceitos": []
+        }
+      ]
+    }
+  ],
+  "fim": "Você leu um sistema CrewAI completo, do YAML ao recomendador, viu que os itens do plano não dependem do LLM, e usou o trace para separar erro de ferramenta, de agente, de contexto e de modelo."
+}

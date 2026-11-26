@@ -1,0 +1,191 @@
+---
+import Migalha from "../components/Migalha.astro";
+import Base from "../layouts/Base.astro";
+import { rota } from "../lib/url";
+import { estilo, ancora } from "../lib/multica";
+import dados from "../content/crewai.json";
+
+// O roteiro inteiro vive em src/content/crewai.json; esta página só o renderiza.
+// Os passos têm campos opcionais diferentes; o tipo comum evita que o TypeScript
+// infira uma união de formatos a partir do JSON.
+type Passo = {
+  titulo: string;
+  explicacao: string[];
+  codigo?: { arquivo: string; href: string | null; linguagem: string; trecho: string };
+  comando?: string;
+  verifica?: string;
+  pergunta?: string;
+  conceitos: string[];
+};
+type Bloco = { hora: string; titulo: string; objetivo: string; passos: Passo[] };
+const blocos = dados.blocos as Bloco[];
+const termos = new Set(dados.conceitos.map((c) => c.termo));
+const total = blocos.reduce((n, b) => n + b.passos.length, 0);
+let passo = 0;
+
+const pre =
+  "margin: 12px 0 0; padding: 12px 14px; border: 2px solid var(--color-text); background: var(--color-neutral-100); overflow-x: auto";
+const nota =
+  "font-size: 15px; line-height: 1.6; margin: 12px 0 0; max-width: 70ch; padding-left: 14px; box-shadow: inset 2px 0 0 var(--color-accent); text-wrap: pretty";
+---
+
+<Base
+  titulo="Roteiro da Aula 16: CrewAI na prática — Dev. de Software com IA"
+  descricao="Roteiro completo do encontro 16, passo a passo: os quatro agentes do Dinner Pairing Crew, o código de cada camada, os laboratórios com Docker e Langfuse e as perguntas do debate."
+>
+  <article>
+    <section class="om-pad" style="max-width: 1200px; margin: 0 auto; padding: 36px 32px 0">
+      <Migalha trilha={[{ texto: "Início", href: "/" }, { texto: "Aula 16", href: "/aulas/16" }, { texto: "Roteiro" }]} />
+      <div style={estilo.sobretitulo}>Roteiro · Material da Aula 16</div>
+      <h1 style={estilo.h1}>{dados.titulo}</h1>
+      <p style="font-size: 18px; line-height: 1.6; max-width: 64ch; margin: 24px 0 0; text-wrap: pretty">{dados.apresentacao}</p>
+      <p style="font-size: 16px; line-height: 1.6; max-width: 64ch; margin: 12px 0 0; opacity: 0.85">
+        {blocos.length} blocos, {total} passos, das 19h20 às 22h00. Código em{" "}
+        <a href={dados.repo} target="_blank" rel="noopener">paulossjunior/crewAI-example</a>; documentação completa em{" "}
+        <a href={dados.docs} target="_blank" rel="noopener">paulossjunior.github.io/crewAI-example</a>.
+      </p>
+      <div style="border: 2px solid var(--color-text); padding: 20px 24px; margin: 28px 0 40px; max-width: 64ch">
+        <div style={estilo.rotulo}>Antes da aula</div>
+        <ul style="margin: 8px 0 0; padding-left: 18px; font-size: 15px; line-height: 1.55">
+          {dados.antes.map((p) => <li style="margin-top: 4px">{p}</li>)}
+        </ul>
+      </div>
+    </section>
+
+    <section style="border-top: 2px solid var(--color-text)">
+      <div class="om-pad om-sec" style={estilo.secao}>
+        <h2 style={estilo.h2}>Os quatro agentes</h2>
+        <p style={estilo.intro}>
+          Rodam em sequência. Os três especialistas decidem por meio de uma ferramenta cada; o Anfitrião não tem
+          ferramenta e só reorganiza o que recebeu.
+        </p>
+        <div class="om-aula-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 24px 32px">
+          {
+            dados.agentes.map((a, i) => (
+              <div style="border-top: 2px solid var(--color-text); padding-top: 12px">
+                <div style={estilo.rotulo}>{String(i + 1).padStart(2, "0")} · {a.chave}</div>
+                <h3 style="font-family: var(--font-heading); font-weight: 900; font-size: 22px; letter-spacing: -0.02em; margin: 6px 0 0">{a.nome}</h3>
+                <p style="font-size: 15px; line-height: 1.55; margin: 8px 0 0">
+                  <strong style="font-family: var(--font-heading); font-weight: 800">{a.biblioteca ?? "Sem ferramenta"}</strong>
+                  {a.biblioteca ? ` — ${a.tecnica}` : ""}
+                </p>
+                {a.ferramenta && (
+                  <p style="margin: 6px 0 0"><code style={estilo.codigo}>{a.ferramenta}</code></p>
+                )}
+                <dl style="font-size: 14px; line-height: 1.5; margin: 10px 0 0">
+                  <dt style="font-weight: 700">Sinal</dt><dd style="margin: 0 0 6px">{a.sinal}</dd>
+                  <dt style="font-weight: 700">Recebe</dt><dd style="margin: 0 0 6px">{a.recebe}</dd>
+                  <dt style="font-weight: 700">Entrega</dt><dd style="margin: 0">{a.entrega}</dd>
+                </dl>
+              </div>
+            ))
+          }
+        </div>
+      </div>
+    </section>
+
+    {
+      blocos.map((bloco) => (
+        <section style="border-top: 2px solid var(--color-text)">
+          <div class="om-pad om-sec" style={estilo.secao}>
+            <div style={estilo.rotulo}>{bloco.hora}</div>
+            <h2 style={`${estilo.h2}; margin-top: 6px`}>{bloco.titulo}</h2>
+            <p style={estilo.intro}>{bloco.objetivo}</p>
+            <div style="border-top: 2px solid var(--color-text); margin-top: 18px">
+              {bloco.passos.map((p) => {
+                passo += 1;
+                return (
+                  <div class="om-roteiro" style="display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 0 32px; padding: 24px 0; border-bottom: 2px solid var(--color-divider); align-items: start">
+                    <div style="font-family: var(--font-heading); font-weight: 900; font-size: 34px; letter-spacing: -0.03em; color: var(--color-accent); opacity: 0.5; line-height: 1">
+                      {String(passo).padStart(2, "0")}
+                    </div>
+                    <div>
+                      <h3 style="font-family: var(--font-heading); font-weight: 900; font-size: clamp(19px, 2.6vw, 24px); line-height: 1.15; letter-spacing: -0.02em; margin: 0">
+                        {p.titulo}
+                      </h3>
+                      {p.explicacao.map((par) => (
+                        <p style="font-size: 16px; line-height: 1.65; margin: 8px 0 0; max-width: 70ch; text-wrap: pretty">{par}</p>
+                      ))}
+                      {p.codigo && (
+                        <div style="margin-top: 14px">
+                          <div style={estilo.rotulo}>
+                            {p.codigo.href ? (
+                              <a href={p.codigo.href} target="_blank" rel="noopener">{p.codigo.arquivo}</a>
+                            ) : (
+                              p.codigo.arquivo
+                            )}
+                          </div>
+                          <pre class="om-scroll" style={pre}><code style={estilo.codigo}>{p.codigo.trecho}</code></pre>
+                        </div>
+                      )}
+                      {p.comando && (
+                        <div style="margin-top: 14px">
+                          <div style={estilo.rotulo}>No terminal</div>
+                          <pre class="om-scroll" style={pre}><code style={estilo.codigo}>{p.comando}</code></pre>
+                        </div>
+                      )}
+                      {p.verifica && (
+                        <p style={nota}>
+                          <strong style="font-family: var(--font-heading); font-weight: 800">Você deve ver:</strong> {p.verifica}
+                        </p>
+                      )}
+                      {p.pergunta && (
+                        <p style={nota}>
+                          <strong style="font-family: var(--font-heading); font-weight: 800">Pergunte à turma:</strong> {p.pergunta}
+                        </p>
+                      )}
+                      {p.conceitos.length > 0 && (
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px">
+                          {p.conceitos.map((c) =>
+                            termos.has(c) ? (
+                              <a href={`#${ancora(c)}`} style={estilo.etiqueta}>{c}</a>
+                            ) : (
+                              <span style={estilo.etiqueta}>{c}</span>
+                            ),
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      ))
+    }
+
+    <section style="border-top: 2px solid var(--color-text)">
+      <div class="om-pad om-sec" style={estilo.secao}>
+        <h2 style={estilo.h2}>Conceitos</h2>
+        <p style={estilo.intro}>Os termos usados no roteiro, cada um com o lugar onde aparece no projeto.</p>
+        <div style="border-top: 2px solid var(--color-text)">
+          {
+            dados.conceitos.map((c) => (
+              <div id={ancora(c.termo)} class="om-roteiro" style="display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 4px 32px; padding: 16px 0; border-bottom: 2px solid var(--color-divider)">
+                <div style="font-family: var(--font-heading); font-weight: 900; font-size: 18px">{c.termo}</div>
+                <div>
+                  <p style="font-size: 15px; line-height: 1.6; margin: 0; max-width: 70ch">{c.def}</p>
+                  <p style="font-size: 14px; line-height: 1.55; margin: 6px 0 0; max-width: 70ch; opacity: 0.8">
+                    <strong>No projeto:</strong> {c.projeto}
+                  </p>
+                </div>
+              </div>
+            ))
+          }
+        </div>
+      </div>
+    </section>
+
+    <section style="border-top: 2px solid var(--color-text); background: var(--color-neutral-100)">
+      <div class="om-pad om-sec" style={estilo.secao}>
+        <h2 style={estilo.h2}>O que você fez</h2>
+        <p style="font-size: 17px; line-height: 1.65; max-width: 66ch; margin: 0; text-wrap: pretty">{dados.fim}</p>
+        <div style="display: flex; gap: 12px; flex-wrap: wrap; margin-top: 28px">
+          <a class="btn btn-primary" href={rota("/aulas/16")}>Voltar para a Aula 16</a>
+          <a class="btn btn-secondary" href={dados.docs} target="_blank" rel="noopener">Documentação do projeto</a>
+        </div>
+      </div>
+    </section>
+  </article>
+</Base>
